@@ -171,6 +171,12 @@
     <label for="rate">読み上げ速度：<span id="rateVal">1.0</span></label>
     <input id="rate" type="range" min="0.6" max="1.4" step="0.1" value="1.0" style="width:100%">
 
+    <label>🎤 音声入力の方式</label>
+    <div class="toggle">キーボード音声入力モード
+      <label class="switch"><input type="checkbox" id="kbMode"><span class="slider"></span></label>
+    </div>
+    <div class="note">自動の音声認識が使えない端末（一部のiPhoneなど）向け。⌨️ボタン → キーボードの🎤で話す → 話し終えて約2.5秒で自動翻訳します。ベトナム語で話すときは、キーボードを🌐でベトナム語に切り替えます（設定→一般→キーボード→キーボードで「ベトナム語」を追加）。</div>
+
     <label>🔒 プライバシー</label>
     <div class="toggle">番号・メールアドレスを伏せて送信
       <label class="switch"><input type="checkbox" id="maskPii" checked><span class="slider"></span></label>
@@ -203,7 +209,7 @@
 (() => {
   // ---------- 設定 ----------
   const LS_KEY = 'javi-translator-settings';
-  const defaults = { dir: 'ja-vi', engine: 'mymemory', apiKey: '', email: '', autoSpeak: true, flip: true, rate: 1.0, fallback: true, maskPii: true, safeMode: false };
+  const defaults = { dir: 'ja-vi', engine: 'mymemory', apiKey: '', email: '', autoSpeak: true, flip: true, rate: 1.0, fallback: true, maskPii: true, safeMode: false, kbMode: false };
   const S = Object.assign({}, defaults, JSON.parse(localStorage.getItem(LS_KEY) || '{}'));
   const save = () => localStorage.setItem(LS_KEY, JSON.stringify(S));
 
@@ -472,8 +478,7 @@
   let recognition = null, listening = false, pausedForTTS = false;
 
   if (!SR) {
-    setStatus('このブラウザは音声認識に未対応です（Chrome / Safari を使ってください）。文字入力は使えます。', true);
-    micBtn.disabled = true; micBtn.style.opacity = .4;
+    S.kbMode = true;   // 音声認識APIが無いブラウザはキーボード音声入力モードで動かす
   } else {
     recognition = new SR();
     recognition.continuous = true;
@@ -497,7 +502,12 @@
         stopListening();
         let msg;
         if (location.protocol !== 'https:' && location.hostname !== 'localhost') msg = 'マイクを使うには HTTPS のURLで開いてください';
-        else if (e.error === 'service-not-allowed') msg = '音声認識が使えません。iPhoneは「設定→一般→キーボード→音声入力」をオンにし、LINE等のアプリ内ではなくSafariで開いてください';
+        else if (e.error === 'service-not-allowed') {
+          // この端末のブラウザでは音声認識が使えない → キーボード音声入力モードに切り替え
+          S.kbMode = true; save(); applyKbMode();
+          setStatus('この端末では自動の音声認識が使えないため「キーボード音声入力モード」に切り替えました。もう一度🎤を押してください', true);
+          return;
+        }
         else msg = 'マイクが許可されていません。Safariの「ぁあ」→Webサイトの設定→マイクを「許可」にしてください';
         setStatus(msg, true); return;
       }
@@ -536,7 +546,50 @@
     if (listening && pausedForTTS) { pausedForTTS = false; try { recognition.start(); } catch (_) {} }
   }
 
-  micBtn.addEventListener('click', () => listening ? stopListening() : startListening());
+  // ---------- キーボード音声入力モード ----------
+  // ブラウザの音声認識が使えない端末向け。iPhoneキーボードの🎤（音声入力）で話し、
+  // 入力が止まって一定時間たったら自動で翻訳する
+  const KB_IDLE_MS = 2500;
+  let kbTimer = null, composing = false;
+
+  function applyKbMode() {
+    micBtn.textContent = S.kbMode ? '⌨️' : '🎤';
+    micBtn.classList.remove('on');
+    $('textInput').placeholder = S.kbMode
+      ? 'キーボードの🎤で話すと自動で翻訳します'
+      : '文字入力でも翻訳できます';
+  }
+
+  function kbStart() {
+    const input = $('textInput');
+    input.focus();   // タップ操作の中で呼ぶとiPhoneでもキーボードが開く
+    micBtn.classList.add('on');
+    setStatus(srcLang() === 'ja'
+      ? 'キーボードの🎤を押して日本語で話してください。話し終えて2秒ほどで自動翻訳します'
+      : 'キーボードを🌐でベトナム語に切り替え、🎤を押して話してもらってください（ベトナム語キーボードの追加が必要）');
+  }
+
+  function kbScheduleSend() {
+    clearTimeout(kbTimer);
+    if (!S.kbMode || composing) return;
+    kbTimer = setTimeout(() => {
+      const input = $('textInput');
+      if (!input.value.trim()) return;
+      enqueue(input.value); input.value = '';
+      input.blur();   // 音声入力を終わらせる（読み上げ音声を拾わないため）
+      micBtn.classList.remove('on');
+    }, KB_IDLE_MS);
+  }
+
+  $('textInput').addEventListener('input', kbScheduleSend);
+  $('textInput').addEventListener('compositionstart', () => { composing = true; clearTimeout(kbTimer); });
+  $('textInput').addEventListener('compositionend', () => { composing = false; kbScheduleSend(); });
+  $('textInput').addEventListener('blur', () => { if (S.kbMode) micBtn.classList.remove('on'); });
+
+  micBtn.addEventListener('click', () => {
+    if (S.kbMode) return kbStart();
+    listening ? stopListening() : startListening();
+  });
 
   // ---------- 画面スリープ防止 ----------
   let wakeLock = null;
@@ -547,26 +600,33 @@
 
   // ---------- 文字入力 ----------
   const textInput = $('textInput');
-  const sendText = () => { enqueue(textInput.value); textInput.value = ''; };
+  const sendText = () => { clearTimeout(kbTimer); enqueue(textInput.value); textInput.value = ''; };
   $('sendBtn').addEventListener('click', sendText);
   textInput.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) sendText(); });
 
   // ---------- 設定画面 ----------
   const settings = $('settings');
   const engineSel = $('engine'), apiKeyIn = $('apiKey'), emailIn = $('mmEmail'), rateIn = $('rate'), rateVal = $('rateVal'), fallbackIn = $('fallback');
-  const maskIn = $('maskPii'), safeIn = $('safeMode');
+  const maskIn = $('maskPii'), safeIn = $('safeMode'), kbIn = $('kbMode');
   const syncFallbackUI = () => { fallbackIn.disabled = safeIn.checked; fallbackIn.closest('.toggle').style.opacity = safeIn.checked ? .4 : 1; };
   safeIn.addEventListener('change', syncFallbackUI);
   function openSettings() {
     engineSel.value = S.engine; apiKeyIn.value = S.apiKey; emailIn.value = S.email;
     rateIn.value = S.rate; rateVal.textContent = Number(S.rate).toFixed(1); fallbackIn.checked = S.fallback;
     maskIn.checked = S.maskPii; safeIn.checked = S.safeMode; syncFallbackUI();
+    kbIn.checked = S.kbMode; kbIn.disabled = !SR;
     settings.classList.add('open');
   }
   function readSettings() {
     S.engine = engineSel.value; S.apiKey = apiKeyIn.value.trim(); S.email = emailIn.value.trim();
     S.rate = Number(rateIn.value); S.fallback = fallbackIn.checked;
-    S.maskPii = maskIn.checked; S.safeMode = safeIn.checked; save();
+    S.maskPii = maskIn.checked; S.safeMode = safeIn.checked;
+    const newKb = SR ? kbIn.checked : true;
+    if (newKb !== S.kbMode) {
+      if (listening) stopListening();
+      S.kbMode = newKb; applyKbMode();
+    }
+    save();
     updateBadge();
   }
   rateIn.addEventListener('input', () => rateVal.textContent = Number(rateIn.value).toFixed(1));
@@ -590,7 +650,8 @@
   });
 
   // ---------- 初期化 ----------
-  applyDir(); applyFlip(); updateBadge();
+  applyDir(); applyFlip(); updateBadge(); applyKbMode();
+  if (S.kbMode) setStatus('⌨️ボタンを押して、キーボードの🎤で話してください');
 })();
 </script>
 </body>
