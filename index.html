@@ -52,6 +52,10 @@
   .entry .eng { font-size: 10px; color: #64748b; margin-top: 4px; }
   #interim { font-size: 16px; color: #cbd5e1; min-height: 24px; padding: 0 16px 6px; font-style: italic; }
   #status { font-size: 12px; color: var(--muted); padding: 0 16px 6px; }
+  #engineBadge { font-size: 12px; padding: 4px 16px; }
+  #engineBadge.warn { background: #78350f; color: #fde68a; }
+  #engineBadge.safe { background: #14532d; color: #bbf7d0; }
+  .entry .masked { font-size: 11px; color: #fbbf24; margin-top: 2px; }
   #status.err { color: #f87171; }
 
   /* ===== 操作部 ===== */
@@ -110,6 +114,7 @@
 <section id="me">
   <div id="log"></div>
   <div id="interim"></div>
+  <div id="engineBadge"></div>
   <div id="status">マイクボタンを押して話してください</div>
 
   <div id="controls">
@@ -135,6 +140,7 @@
     <div id="textRow">
       <input id="textInput" type="text" placeholder="文字入力でも翻訳できます" enterkeyhint="send">
       <button class="btn" id="sendBtn">翻訳</button>
+      <button class="btn" id="clearBtn" aria-label="履歴を消去">🗑 消去</button>
     </div>
   </div>
 </section>
@@ -165,6 +171,17 @@
     <label for="rate">読み上げ速度：<span id="rateVal">1.0</span></label>
     <input id="rate" type="range" min="0.6" max="1.4" step="0.1" value="1.0" style="width:100%">
 
+    <label>🔒 プライバシー</label>
+    <div class="toggle">番号・メールアドレスを伏せて送信
+      <label class="switch"><input type="checkbox" id="maskPii" checked><span class="slider"></span></label>
+    </div>
+    <div class="note">7桁以上の数字（電話・カード・郵便番号・マイナンバー等）、英字＋数字のID（在留カード番号等）、メールアドレスを「＊＊＊」に置き換えてから翻訳サービスへ送ります。画面上の原文はそのまま表示されます。6桁以下の数字（金額・年など）はそのまま送ります。</div>
+
+    <div class="toggle" style="margin-top:10px">安全モード（Claude のみで翻訳）
+      <label class="switch"><input type="checkbox" id="safeMode"><span class="slider"></span></label>
+    </div>
+    <div class="note">ON にすると、MyMemory には一切送りません（Claude が失敗しても切り替えません）。個人情報を扱う場面ではこちらを推奨します。</div>
+
     <label>Claude 失敗時</label>
     <div class="toggle">MyMemory に自動で切り替える
       <label class="switch"><input type="checkbox" id="fallback" checked><span class="slider"></span></label>
@@ -186,7 +203,7 @@
 (() => {
   // ---------- 設定 ----------
   const LS_KEY = 'javi-translator-settings';
-  const defaults = { dir: 'ja-vi', engine: 'mymemory', apiKey: '', email: '', autoSpeak: true, flip: true, rate: 1.0, fallback: true };
+  const defaults = { dir: 'ja-vi', engine: 'mymemory', apiKey: '', email: '', autoSpeak: true, flip: true, rate: 1.0, fallback: true, maskPii: true, safeMode: false };
   const S = Object.assign({}, defaults, JSON.parse(localStorage.getItem(LS_KEY) || '{}'));
   const save = () => localStorage.setItem(LS_KEY, JSON.stringify(S));
 
@@ -225,6 +242,25 @@
   flipToggle.addEventListener('change', () => { S.flip = flipToggle.checked; save(); applyFlip(); });
   autoSpeak.addEventListener('change', () => { S.autoSpeak = autoSpeak.checked; save(); });
 
+  // ---------- 個人情報の伏せ字 ----------
+  // 翻訳サービスへ送る前に、電話・カード・ID番号・メールアドレスを＊＊＊に置き換える
+  function maskPII(text) {
+    let count = 0;
+    const rep = () => { count++; return '＊＊＊'; };
+    let t = text.normalize('NFKC');   // 全角数字・全角英字を半角に揃える
+    // メールアドレス
+    t = t.replace(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g, rep);
+    // 英字と数字が混ざったID（在留カード番号・パスポート番号など）
+    t = t.replace(/\b(?=[A-Za-z0-9]*\d{4})(?=[A-Za-z0-9]*[A-Za-z])[A-Za-z0-9]{6,}\b/g, rep);
+    // 区切り（空白・ハイフン・括弧・点）を挟んだ数字の並びで、合計7桁以上のもの
+    // ただし「1.500.000」「1,500,000」のような3桁区切りの金額（ベトナムドン等）は除外
+    t = t.replace(/\d[\d\s\-‐ー－().,]*\d/g, m => {
+      if (/^\d{1,3}([.,]\d{3})+$/.test(m)) return m;
+      return m.replace(/\D/g, '').length >= 7 ? rep() : m;
+    });
+    return { text: t, count };
+  }
+
   // ---------- 翻訳エンジン ----------
   async function translateMyMemory(text, from, to) {
     // MyMemory は1リクエスト500バイト程度が上限のため、文単位で分割
@@ -261,11 +297,12 @@
   async function translateClaude(text, from, to) {
     if (!S.apiKey) throw new Error('Claude APIキーが未設定です');
     const model = CLAUDE_MODELS[S.engine];
-    const recent = history.slice(-4).map(h => `${LANG[h.from].name}: ${h.src}\n${LANG[h.to].name}: ${h.dst}`).join('\n\n');
+    const recent = history.slice(-4).map(h => `${LANG[h.from].name}: ${h.sent}\n${LANG[h.to].name}: ${h.dst}`).join('\n\n');
     const system =
       `あなたは日本語とベトナム語の対面会話の通訳者です。入力された${LANG[from].name}の発話を、自然な話し言葉の${LANG[to].name}に翻訳してください。` +
       `音声認識の結果なので、誤認識らしき箇所は文脈から自然に補正してください。` +
       `出力は翻訳文のみ。説明・注釈・引用符・ローマ字読みは付けないでください。` +
+      `「＊＊＊」は個人情報を伏せた部分なので、推測せずに「＊＊＊」のまま残してください。` +
       (recent ? `\n\n直前の会話（文脈の参考用）:\n${recent}` : '');
 
     const body = {
@@ -302,6 +339,11 @@
   }
 
   async function translate(text, from, to) {
+    if (S.safeMode) {
+      // 安全モード：MyMemory には一切送らない
+      if (S.engine === 'mymemory') throw new Error('安全モード中です。⚙️設定で Claude を選んでAPIキーを入力してください');
+      return { text: await translateClaude(text, from, to), engine: (S.engine === 'haiku' ? 'Claude Haiku' : 'Claude Sonnet') + '（安全モード）' };
+    }
     if (S.engine === 'mymemory') return { text: await translateMyMemory(text, from, to), engine: 'MyMemory' };
     try {
       return { text: await translateClaude(text, from, to), engine: S.engine === 'haiku' ? 'Claude Haiku' : 'Claude Sonnet' };
@@ -315,19 +357,23 @@
   // ---------- 翻訳キュー（順番を保つ） ----------
   const history = [];
   let queue = Promise.resolve();
+  let generation = 0;   // 消去ボタンで増やし、消去前に始まった翻訳の結果を捨てる
   function enqueue(text) {
     text = text.trim();
     if (!text) return;
-    const from = srcLang(), to = dstLang();
-    queue = queue.then(() => doTranslate(text, from, to));
+    const from = srcLang(), to = dstLang(), gen = generation;
+    queue = queue.then(() => doTranslate(text, from, to, gen));
   }
 
-  async function doTranslate(text, from, to) {
+  async function doTranslate(text, from, to, gen) {
+    if (gen !== generation) return;
     setStatus(to === 'vi' ? '翻訳中… / Đang dịch…' : '翻訳中…');
     if (from === 'vi') showPartner(text, 'Bạn đã nói', '…');   // 相手の発話を先に表示して確認してもらう
+    const masked = S.maskPii ? maskPII(text) : { text, count: 0 };
     try {
-      const r = await translate(text, from, to);
-      const item = { src: text, dst: r.text, from, to, engine: r.engine };
+      const r = await translate(masked.text, from, to);
+      if (gen !== generation) return;
+      const item = { src: text, sent: masked.text, maskedCount: masked.count, dst: r.text, from, to, engine: r.engine };
       history.push(item);
       addLog(item);
       if (to === 'vi') showPartner(r.text, 'Bản dịch tiếng Việt', text);
@@ -335,8 +381,38 @@
       setStatus(listening ? '聞き取り中…' : '待機中');
       if (S.autoSpeak) speak(r.text, to);
     } catch (e) {
+      if (gen !== generation) return;
       setStatus('翻訳エラー：' + e.message, true);
     }
+  }
+
+  // ---------- 履歴消去 ----------
+  function clearAll() {
+    generation++;
+    history.length = 0;
+    logEl.innerHTML = '';
+    interimEl.textContent = '';
+    if ('speechSynthesis' in window) speechSynthesis.cancel();
+    partnerLabel.textContent = 'Bản dịch tiếng Việt';
+    partnerText.textContent = 'Xin chào! Hãy nói vào micro.';
+    partnerText.classList.add('placeholder');
+    partnerSub.textContent = '';
+    setStatus('会話の履歴を消去しました');
+  }
+  $('clearBtn').addEventListener('click', () => {
+    if (history.length === 0 || confirm('画面上の会話をすべて消去しますか？')) clearAll();
+  });
+
+  // ---------- エンジン表示（注意・安全モード） ----------
+  const badge = $('engineBadge');
+  function updateBadge() {
+    let msg = '', cls = '';
+    if (S.safeMode) { msg = '🔒 安全モード：Claude のみで翻訳'; cls = 'safe'; }
+    else if (S.engine === 'mymemory') { msg = '⚠️ 無料エンジン（MyMemory）使用中：個人情報は話さないでください'; cls = 'warn'; }
+    if (!S.maskPii) { msg += (msg ? ' ／ ' : '⚠️ ') + '番号の伏せ字 OFF'; cls = cls || 'warn'; }
+    badge.textContent = msg;
+    badge.className = cls;
+    badge.style.display = msg ? '' : 'none';
   }
 
   function showPartner(main, label, sub) {
@@ -355,6 +431,12 @@
     div.querySelector('.src').append(item.src);
     div.querySelector('.dst').append(item.dst);
     div.querySelector('.eng').textContent = item.engine;
+    if (item.maskedCount) {
+      const m = document.createElement('div');
+      m.className = 'masked';
+      m.textContent = `🔒 ${item.maskedCount}か所を伏せて送信しました`;
+      div.querySelector('.eng').before(m);
+    }
     div.querySelector('.replay').addEventListener('click', () => speak(item.dst, item.to));
     logEl.appendChild(div);
     logEl.scrollTop = logEl.scrollHeight;
@@ -412,7 +494,12 @@
     recognition.onerror = e => {
       if (e.error === 'no-speech' || e.error === 'aborted') return;
       if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
-        stopListening(); setStatus('マイクの使用が許可されていません。ブラウザの設定を確認してください（HTTPSで開く必要があります）', true); return;
+        stopListening();
+        let msg;
+        if (location.protocol !== 'https:' && location.hostname !== 'localhost') msg = 'マイクを使うには HTTPS のURLで開いてください';
+        else if (e.error === 'service-not-allowed') msg = '音声認識が使えません。iPhoneは「設定→一般→キーボード→音声入力」をオンにし、LINE等のアプリ内ではなくSafariで開いてください';
+        else msg = 'マイクが許可されていません。Safariの「ぁあ」→Webサイトの設定→マイクを「許可」にしてください';
+        setStatus(msg, true); return;
       }
       if (e.error === 'language-not-supported') { stopListening(); setStatus('この端末は ' + recognition.lang + ' の音声認識に未対応です', true); return; }
       setStatus('音声認識エラー：' + e.error, true);
@@ -467,20 +554,27 @@
   // ---------- 設定画面 ----------
   const settings = $('settings');
   const engineSel = $('engine'), apiKeyIn = $('apiKey'), emailIn = $('mmEmail'), rateIn = $('rate'), rateVal = $('rateVal'), fallbackIn = $('fallback');
+  const maskIn = $('maskPii'), safeIn = $('safeMode');
+  const syncFallbackUI = () => { fallbackIn.disabled = safeIn.checked; fallbackIn.closest('.toggle').style.opacity = safeIn.checked ? .4 : 1; };
+  safeIn.addEventListener('change', syncFallbackUI);
   function openSettings() {
     engineSel.value = S.engine; apiKeyIn.value = S.apiKey; emailIn.value = S.email;
     rateIn.value = S.rate; rateVal.textContent = Number(S.rate).toFixed(1); fallbackIn.checked = S.fallback;
+    maskIn.checked = S.maskPii; safeIn.checked = S.safeMode; syncFallbackUI();
     settings.classList.add('open');
   }
   function readSettings() {
     S.engine = engineSel.value; S.apiKey = apiKeyIn.value.trim(); S.email = emailIn.value.trim();
-    S.rate = Number(rateIn.value); S.fallback = fallbackIn.checked; save();
+    S.rate = Number(rateIn.value); S.fallback = fallbackIn.checked;
+    S.maskPii = maskIn.checked; S.safeMode = safeIn.checked; save();
+    updateBadge();
   }
   rateIn.addEventListener('input', () => rateVal.textContent = Number(rateIn.value).toFixed(1));
   $('settingsBtn').addEventListener('click', openSettings);
   $('closeSettings').addEventListener('click', () => {
     readSettings(); settings.classList.remove('open');
-    if (S.engine !== 'mymemory' && !S.apiKey) setStatus('Claude を使うには APIキーを入力してください（今は MyMemory で代替します）', true);
+    if (S.safeMode && (S.engine === 'mymemory' || !S.apiKey)) setStatus('安全モードでは Claude（Haiku/Sonnet）を選び、APIキーを入力してください', true);
+    else if (S.engine !== 'mymemory' && !S.apiKey) setStatus('Claude を使うには APIキーを入力してください（今は MyMemory で代替します）', true);
     else setStatus('翻訳エンジン：' + engineSel.options[engineSel.selectedIndex].text);
   });
   settings.addEventListener('click', e => { if (e.target === settings) { readSettings(); settings.classList.remove('open'); } });
@@ -496,7 +590,7 @@
   });
 
   // ---------- 初期化 ----------
-  applyDir(); applyFlip();
+  applyDir(); applyFlip(); updateBadge();
 })();
 </script>
 </body>
