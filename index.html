@@ -1,0 +1,503 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#0f172a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="日越通訳">
+<title>日越 同時通訳</title>
+<style>
+  :root {
+    --bg: #0f172a;
+    --panel: #1e293b;
+    --panel2: #111827;
+    --text: #f1f5f9;
+    --muted: #94a3b8;
+    --ja: #ef4444;
+    --vi: #f59e0b;
+    --ok: #22c55e;
+    --line: #334155;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Noto Sans JP", "Segoe UI", sans-serif; }
+  body { display: flex; flex-direction: column; height: 100dvh; overflow: hidden; }
+
+  /* ===== 上半分：相手向け ===== */
+  #partner {
+    flex: 0 0 40%; display: flex; flex-direction: column; justify-content: center;
+    padding: 16px 20px; background: var(--panel2); border-bottom: 2px dashed var(--line);
+    transition: transform .3s ease; position: relative;
+  }
+  #partner.flipped { transform: rotate(180deg); }
+  #partner .label { font-size: 13px; color: var(--muted); letter-spacing: .05em; margin-bottom: 8px; }
+  #partnerText { font-size: clamp(24px, 6.5vw, 40px); line-height: 1.35; font-weight: 700;
+    overflow-y: auto; max-height: 100%; word-break: break-word; }
+  #partnerText.placeholder { color: #475569; font-weight: 500; }
+  #partnerSub { font-size: 15px; color: var(--muted); margin-top: 8px; }
+
+  /* ===== 下半分：自分向け ===== */
+  #me { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; background: var(--panel); }
+  #log { flex: 1 1 auto; overflow-y: auto; padding: 12px 16px 4px; min-height: 0; }
+  .entry { padding: 10px 12px; border-radius: 12px; background: #0b1220; margin-bottom: 8px; position: relative; }
+  .entry .src { font-size: 14px; color: var(--muted); }
+  .entry .dst { font-size: 18px; font-weight: 600; margin-top: 4px; }
+  .entry .tag { font-size: 11px; padding: 1px 6px; border-radius: 6px; margin-right: 6px; color: #000; font-weight: 700; }
+  .entry .tag.ja { background: var(--ja); color: #fff; }
+  .entry .tag.vi { background: var(--vi); }
+  .entry .replay { position: absolute; right: 8px; bottom: 8px; background: none; border: none; font-size: 18px; color: var(--muted); }
+  .entry .eng { font-size: 10px; color: #64748b; margin-top: 4px; }
+  #interim { font-size: 16px; color: #cbd5e1; min-height: 24px; padding: 0 16px 6px; font-style: italic; }
+  #status { font-size: 12px; color: var(--muted); padding: 0 16px 6px; }
+  #status.err { color: #f87171; }
+
+  /* ===== 操作部 ===== */
+  #controls { padding: 8px 12px calc(10px + env(safe-area-inset-bottom)); background: var(--bg); border-top: 1px solid var(--line); }
+  .dir { display: flex; gap: 8px; margin-bottom: 10px; }
+  .dir button { flex: 1; padding: 16px 6px; font-size: 18px; font-weight: 800; border-radius: 14px;
+    border: 3px solid var(--line); background: var(--panel); color: var(--muted); }
+  .dir button.active[data-dir="ja-vi"] { background: var(--ja); border-color: var(--ja); color: #fff; }
+  .dir button.active[data-dir="vi-ja"] { background: var(--vi); border-color: var(--vi); color: #111; }
+  .dir small { display: block; font-size: 11px; font-weight: 500; margin-top: 2px; opacity: .85; }
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  #micBtn { width: 84px; height: 84px; border-radius: 50%; border: none; font-size: 36px;
+    background: #334155; color: #fff; flex: 0 0 auto; box-shadow: 0 4px 14px rgba(0,0,0,.4); }
+  #micBtn.on { background: var(--ok); animation: pulse 1.4s infinite; }
+  @keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(34,197,94,.6);} 70% { box-shadow: 0 0 0 18px rgba(34,197,94,0);} 100% { box-shadow: 0 0 0 0 rgba(34,197,94,0);} }
+  .side { display: flex; flex-direction: column; gap: 8px; flex: 1; }
+  .btn { padding: 10px 8px; border-radius: 12px; border: 1px solid var(--line); background: var(--panel);
+    color: var(--text); font-size: 14px; font-weight: 600; }
+  .toggle { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 8px 10px;
+    border-radius: 12px; border: 1px solid var(--line); background: var(--panel); font-size: 13px; }
+  .switch { position: relative; width: 44px; height: 26px; flex: 0 0 auto; }
+  .switch input { opacity: 0; width: 0; height: 0; }
+  .slider { position: absolute; inset: 0; background: #475569; border-radius: 26px; transition: .2s; }
+  .slider:before { content: ""; position: absolute; width: 20px; height: 20px; left: 3px; top: 3px; background: #fff; border-radius: 50%; transition: .2s; }
+  .switch input:checked + .slider { background: var(--ok); }
+  .switch input:checked + .slider:before { transform: translateX(18px); }
+  #textRow { display: flex; gap: 6px; margin-top: 8px; }
+  #textInput { flex: 1; padding: 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); color: var(--text); font-size: 16px; }
+
+  /* ===== 設定 ===== */
+  #settings { position: fixed; inset: 0; background: rgba(0,0,0,.6); display: none; align-items: flex-end; z-index: 10; }
+  #settings.open { display: flex; }
+  .sheet { background: var(--panel); width: 100%; max-height: 90dvh; overflow-y: auto; border-radius: 18px 18px 0 0;
+    padding: 18px 18px calc(18px + env(safe-area-inset-bottom)); }
+  .sheet h2 { margin: 0 0 12px; font-size: 18px; }
+  .sheet label { display: block; font-size: 13px; color: var(--muted); margin: 14px 0 6px; }
+  .sheet select, .sheet input[type=password], .sheet input[type=text], .sheet input[type=email] {
+    width: 100%; padding: 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel2); color: var(--text); font-size: 16px; }
+  .sheet .note { font-size: 12px; color: var(--muted); line-height: 1.6; margin-top: 6px; }
+  .sheet .warn { color: #fbbf24; }
+  .sheet .actions { display: flex; gap: 8px; margin-top: 18px; }
+  .sheet .actions button { flex: 1; padding: 14px; font-size: 16px; }
+  .primary { background: #2563eb !important; border-color: #2563eb !important; }
+</style>
+</head>
+<body>
+
+<!-- 上半分：相手（ベトナム語話者）向け -->
+<section id="partner" class="flipped">
+  <div class="label" id="partnerLabel">Bản dịch tiếng Việt</div>
+  <div id="partnerText" class="placeholder">Xin chào! Hãy nói vào micro.</div>
+  <div id="partnerSub"></div>
+</section>
+
+<!-- 下半分：自分向け -->
+<section id="me">
+  <div id="log"></div>
+  <div id="interim"></div>
+  <div id="status">マイクボタンを押して話してください</div>
+
+  <div id="controls">
+    <div class="dir">
+      <button data-dir="ja-vi" class="active">🇯🇵 日本語 → ベトナム語<small>自分が話す</small></button>
+      <button data-dir="vi-ja">🇻🇳 Tiếng Việt → 日本語<small>相手が話す</small></button>
+    </div>
+    <div class="row">
+      <div class="side">
+        <button class="btn" id="speakBtn">🔊 もう一度読み上げ</button>
+        <div class="toggle">自動読み上げ
+          <label class="switch"><input type="checkbox" id="autoSpeak"><span class="slider"></span></label>
+        </div>
+      </div>
+      <button id="micBtn" aria-label="マイク">🎤</button>
+      <div class="side">
+        <div class="toggle">上を反転
+          <label class="switch"><input type="checkbox" id="flipToggle" checked><span class="slider"></span></label>
+        </div>
+        <button class="btn" id="settingsBtn">⚙️ 設定</button>
+      </div>
+    </div>
+    <div id="textRow">
+      <input id="textInput" type="text" placeholder="文字入力でも翻訳できます" enterkeyhint="send">
+      <button class="btn" id="sendBtn">翻訳</button>
+    </div>
+  </div>
+</section>
+
+<!-- 設定画面 -->
+<div id="settings">
+  <div class="sheet">
+    <h2>⚙️ 設定</h2>
+
+    <label for="engine">翻訳エンジン</label>
+    <select id="engine">
+      <option value="mymemory">MyMemory（無料・APIキー不要）</option>
+      <option value="haiku">Claude Haiku 5.5（高速・低コスト）</option>
+      <option value="sonnet">Claude Sonnet 5.5（高精度）</option>
+    </select>
+
+    <label for="apiKey">Claude APIキー（Claude 選択時に必要）</label>
+    <input id="apiKey" type="password" placeholder="sk-ant-..." autocomplete="off">
+    <div class="note warn">
+      ※ キーはこの端末のブラウザ（localStorage）にだけ保存され、Anthropic のAPIへ直接送られます。<br>
+      共有端末では使わないでください。使用上限を設定した専用キーをおすすめします。
+    </div>
+
+    <label for="mmEmail">MyMemory 用メールアドレス（任意）</label>
+    <input id="mmEmail" type="email" placeholder="入れると1日の無料枠が増えます">
+    <div class="note">未入力：約5,000文字/日、入力あり：約50,000文字/日（MyMemoryの仕様）。</div>
+
+    <label for="rate">読み上げ速度：<span id="rateVal">1.0</span></label>
+    <input id="rate" type="range" min="0.6" max="1.4" step="0.1" value="1.0" style="width:100%">
+
+    <label>Claude 失敗時</label>
+    <div class="toggle">MyMemory に自動で切り替える
+      <label class="switch"><input type="checkbox" id="fallback" checked><span class="slider"></span></label>
+    </div>
+
+    <div class="note" style="margin-top:14px">
+      音声認識はブラウザ標準機能です（Chrome は Google の、Safari は Apple のサーバーで処理されます）。<br>
+      推奨：Android は Chrome、iPhone は Safari。HTTPS で開く必要があります。
+    </div>
+
+    <div class="actions">
+      <button class="btn" id="testBtn">接続テスト</button>
+      <button class="btn primary" id="closeSettings">保存して閉じる</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  // ---------- 設定 ----------
+  const LS_KEY = 'javi-translator-settings';
+  const defaults = { dir: 'ja-vi', engine: 'mymemory', apiKey: '', email: '', autoSpeak: true, flip: true, rate: 1.0, fallback: true };
+  const S = Object.assign({}, defaults, JSON.parse(localStorage.getItem(LS_KEY) || '{}'));
+  const save = () => localStorage.setItem(LS_KEY, JSON.stringify(S));
+
+  const LANG = {
+    ja: { name: '日本語', rec: 'ja-JP', tts: 'ja' },
+    vi: { name: 'ベトナム語', rec: 'vi-VN', tts: 'vi' },
+  };
+  const CLAUDE_MODELS = { haiku: 'claude-haiku-5-5', sonnet: 'claude-sonnet-5-5' };
+
+  // ---------- 要素 ----------
+  const $ = id => document.getElementById(id);
+  const partner = $('partner'), partnerText = $('partnerText'), partnerSub = $('partnerSub'), partnerLabel = $('partnerLabel');
+  const logEl = $('log'), interimEl = $('interim'), statusEl = $('status'), micBtn = $('micBtn');
+  const dirBtns = document.querySelectorAll('.dir button');
+
+  const setStatus = (msg, isErr = false) => { statusEl.textContent = msg; statusEl.classList.toggle('err', isErr); };
+  const srcLang = () => S.dir.split('-')[0];
+  const dstLang = () => S.dir.split('-')[1];
+
+  // ---------- 方向切替 ----------
+  function applyDir() {
+    dirBtns.forEach(b => b.classList.toggle('active', b.dataset.dir === S.dir));
+    if (recognition) recognition.lang = LANG[srcLang()].rec;
+  }
+  dirBtns.forEach(b => b.addEventListener('click', () => {
+    if (S.dir === b.dataset.dir) return;
+    S.dir = b.dataset.dir; save(); applyDir();
+    if (listening) restartRecognition();
+    setStatus(S.dir === 'ja-vi' ? '日本語で話してください' : 'Hãy nói tiếng Việt（ベトナム語で話してもらってください）');
+  }));
+
+  // ---------- 反転・自動読み上げ ----------
+  const flipToggle = $('flipToggle'), autoSpeak = $('autoSpeak');
+  flipToggle.checked = S.flip; autoSpeak.checked = S.autoSpeak;
+  const applyFlip = () => partner.classList.toggle('flipped', S.flip);
+  flipToggle.addEventListener('change', () => { S.flip = flipToggle.checked; save(); applyFlip(); });
+  autoSpeak.addEventListener('change', () => { S.autoSpeak = autoSpeak.checked; save(); });
+
+  // ---------- 翻訳エンジン ----------
+  async function translateMyMemory(text, from, to) {
+    // MyMemory は1リクエスト500バイト程度が上限のため、文単位で分割
+    const chunks = splitText(text, 400);
+    const out = [];
+    for (const c of chunks) {
+      const params = new URLSearchParams({ q: c, langpair: `${from}|${to}` });
+      if (S.email) params.set('de', S.email);
+      const res = await fetch('https://api.mymemory.translated.net/get?' + params);
+      if (!res.ok) throw new Error('MyMemory HTTP ' + res.status);
+      const data = await res.json();
+      if (Number(data.responseStatus) !== 200) throw new Error('MyMemory: ' + (data.responseDetails || data.responseStatus));
+      out.push(decodeEntities(data.responseData.translatedText));
+    }
+    return out.join(' ');
+  }
+
+  function splitText(text, max) {
+    if (text.length <= max) return [text];
+    const parts = text.match(/[^。．.!?！？]+[。．.!?！？]*/g) || [text];
+    const chunks = []; let cur = '';
+    for (const p of parts) {
+      if ((cur + p).length > max && cur) { chunks.push(cur); cur = ''; }
+      cur += p;
+    }
+    if (cur) chunks.push(cur);
+    return chunks.flatMap(c => c.length > max ? c.match(new RegExp(`.{1,${max}}`, 'gs')) : [c]);
+  }
+
+  function decodeEntities(s) {
+    const t = document.createElement('textarea'); t.innerHTML = s; return t.value;
+  }
+
+  async function translateClaude(text, from, to) {
+    if (!S.apiKey) throw new Error('Claude APIキーが未設定です');
+    const model = CLAUDE_MODELS[S.engine];
+    const recent = history.slice(-4).map(h => `${LANG[h.from].name}: ${h.src}\n${LANG[h.to].name}: ${h.dst}`).join('\n\n');
+    const system =
+      `あなたは日本語とベトナム語の対面会話の通訳者です。入力された${LANG[from].name}の発話を、自然な話し言葉の${LANG[to].name}に翻訳してください。` +
+      `音声認識の結果なので、誤認識らしき箇所は文脈から自然に補正してください。` +
+      `出力は翻訳文のみ。説明・注釈・引用符・ローマ字読みは付けないでください。` +
+      (recent ? `\n\n直前の会話（文脈の参考用）:\n${recent}` : '');
+
+    const body = {
+      model,
+      max_tokens: 1024,
+      output_config: { effort: 'low' },   // 翻訳は低effortで十分。待ち時間を短くする
+      system,
+      messages: [{ role: 'user', content: text }],
+    };
+    const headers = {
+      'content-type': 'application/json',
+      'x-api-key': S.apiKey,
+      'anthropic-version': '2023-06-01',
+      'anthropic-dangerous-direct-browser-access': 'true',
+    };
+    if (S.engine === 'sonnet') {
+      // 安全分類で断られた場合にサーバー側で別モデルへ自動フォールバック
+      headers['anthropic-beta'] = 'server-side-fallback-2026-07-01';
+      body.fallbacks = 'default';
+    }
+
+    const res = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers, body: JSON.stringify(body) });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const msg = data?.error?.message || ('HTTP ' + res.status);
+      if (res.status === 401) throw new Error('APIキーが無効です');
+      if (res.status === 429) throw new Error('レート制限に達しました。少し待ってください');
+      throw new Error('Claude: ' + msg);
+    }
+    if (data.stop_reason === 'refusal') throw new Error('Claude が翻訳を拒否しました');
+    const out = (data.content || []).filter(b => b.type === 'text').map(b => b.text).join('').trim();
+    if (!out) throw new Error('Claude の応答が空でした');
+    return out;
+  }
+
+  async function translate(text, from, to) {
+    if (S.engine === 'mymemory') return { text: await translateMyMemory(text, from, to), engine: 'MyMemory' };
+    try {
+      return { text: await translateClaude(text, from, to), engine: S.engine === 'haiku' ? 'Claude Haiku' : 'Claude Sonnet' };
+    } catch (e) {
+      if (!S.fallback) throw e;
+      setStatus(e.message + ' → MyMemory で翻訳します', true);
+      return { text: await translateMyMemory(text, from, to), engine: 'MyMemory（代替）' };
+    }
+  }
+
+  // ---------- 翻訳キュー（順番を保つ） ----------
+  const history = [];
+  let queue = Promise.resolve();
+  function enqueue(text) {
+    text = text.trim();
+    if (!text) return;
+    const from = srcLang(), to = dstLang();
+    queue = queue.then(() => doTranslate(text, from, to));
+  }
+
+  async function doTranslate(text, from, to) {
+    setStatus(to === 'vi' ? '翻訳中… / Đang dịch…' : '翻訳中…');
+    if (from === 'vi') showPartner(text, 'Bạn đã nói', '…');   // 相手の発話を先に表示して確認してもらう
+    try {
+      const r = await translate(text, from, to);
+      const item = { src: text, dst: r.text, from, to, engine: r.engine };
+      history.push(item);
+      addLog(item);
+      if (to === 'vi') showPartner(r.text, 'Bản dịch tiếng Việt', text);
+      else showPartner(text, 'Bạn đã nói (đã dịch sang tiếng Nhật)', r.text);
+      setStatus(listening ? '聞き取り中…' : '待機中');
+      if (S.autoSpeak) speak(r.text, to);
+    } catch (e) {
+      setStatus('翻訳エラー：' + e.message, true);
+    }
+  }
+
+  function showPartner(main, label, sub) {
+    partnerLabel.textContent = label;
+    partnerText.textContent = main;
+    partnerText.classList.remove('placeholder');
+    partnerSub.textContent = sub || '';
+  }
+
+  function addLog(item) {
+    const div = document.createElement('div');
+    div.className = 'entry';
+    const tagFrom = item.from === 'ja' ? '<span class="tag ja">JA</span>' : '<span class="tag vi">VI</span>';
+    const tagTo = item.to === 'ja' ? '<span class="tag ja">JA</span>' : '<span class="tag vi">VI</span>';
+    div.innerHTML = `<div class="src">${tagFrom}</div><div class="dst">${tagTo}</div><div class="eng"></div><button class="replay" aria-label="読み上げ">🔊</button>`;
+    div.querySelector('.src').append(item.src);
+    div.querySelector('.dst').append(item.dst);
+    div.querySelector('.eng').textContent = item.engine;
+    div.querySelector('.replay').addEventListener('click', () => speak(item.dst, item.to));
+    logEl.appendChild(div);
+    logEl.scrollTop = logEl.scrollHeight;
+  }
+
+  // ---------- 読み上げ ----------
+  let voices = [];
+  const loadVoices = () => { voices = speechSynthesis.getVoices(); };
+  if ('speechSynthesis' in window) { loadVoices(); speechSynthesis.onvoiceschanged = loadVoices; }
+  let speaking = false;
+
+  function speak(text, lang) {
+    if (!('speechSynthesis' in window)) { setStatus('この端末は読み上げに対応していません', true); return; }
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = LANG[lang].rec;
+    u.rate = S.rate;
+    const v = voices.find(v => v.lang.replace('_', '-').toLowerCase().startsWith(LANG[lang].tts));
+    if (v) u.voice = v;
+    else if (lang === 'vi') setStatus('ベトナム語の音声が端末に無い可能性があります（OSの設定で追加できます）', true);
+    u.onstart = () => { speaking = true; pauseForSpeech(); };
+    u.onend = u.onerror = () => { speaking = false; resumeAfterSpeech(); };
+    speechSynthesis.speak(u);
+  }
+
+  $('speakBtn').addEventListener('click', () => {
+    const last = history[history.length - 1];
+    if (last) speak(last.dst, last.to); else setStatus('まだ翻訳がありません');
+  });
+
+  // ---------- 音声認識 ----------
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  let recognition = null, listening = false, pausedForTTS = false;
+
+  if (!SR) {
+    setStatus('このブラウザは音声認識に未対応です（Chrome / Safari を使ってください）。文字入力は使えます。', true);
+    micBtn.disabled = true; micBtn.style.opacity = .4;
+  } else {
+    recognition = new SR();
+    recognition.continuous = true;
+    recognition.interimResults = true;
+    recognition.maxAlternatives = 1;
+    recognition.lang = LANG[srcLang()].rec;
+
+    recognition.onresult = e => {
+      let interim = '';
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        const r = e.results[i];
+        if (r.isFinal) enqueue(r[0].transcript);
+        else interim += r[0].transcript;
+      }
+      interimEl.textContent = interim;
+      if (interim && srcLang() === 'vi') { partnerLabel.textContent = 'Đang nghe…'; partnerText.textContent = interim; partnerText.classList.remove('placeholder'); }
+    };
+    recognition.onerror = e => {
+      if (e.error === 'no-speech' || e.error === 'aborted') return;
+      if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
+        stopListening(); setStatus('マイクの使用が許可されていません。ブラウザの設定を確認してください（HTTPSで開く必要があります）', true); return;
+      }
+      if (e.error === 'language-not-supported') { stopListening(); setStatus('この端末は ' + recognition.lang + ' の音声認識に未対応です', true); return; }
+      setStatus('音声認識エラー：' + e.error, true);
+    };
+    recognition.onend = () => {
+      interimEl.textContent = '';
+      // ブラウザは無音などで自動停止するので、聞き取り中なら再開
+      if (listening && !pausedForTTS) { try { recognition.start(); } catch (_) {} }
+    };
+  }
+
+  function startListening() {
+    if (!recognition) return;
+    listening = true; micBtn.classList.add('on'); micBtn.textContent = '⏹';
+    recognition.lang = LANG[srcLang()].rec;
+    try { recognition.start(); } catch (_) {}
+    setStatus(srcLang() === 'ja' ? '聞き取り中…（日本語）' : 'Đang nghe…（ベトナム語）');
+    requestWakeLock();
+  }
+  function stopListening() {
+    listening = false; pausedForTTS = false; micBtn.classList.remove('on'); micBtn.textContent = '🎤';
+    try { recognition && recognition.stop(); } catch (_) {}
+    interimEl.textContent = '';
+    setStatus('停止しました');
+  }
+  function restartRecognition() {
+    try { recognition.abort(); } catch (_) {}   // onend で新しい言語で再開される
+  }
+  // 読み上げ音声をマイクが拾わないよう一時停止
+  function pauseForSpeech() {
+    if (listening && recognition) { pausedForTTS = true; try { recognition.abort(); } catch (_) {} }
+  }
+  function resumeAfterSpeech() {
+    if (listening && pausedForTTS) { pausedForTTS = false; try { recognition.start(); } catch (_) {} }
+  }
+
+  micBtn.addEventListener('click', () => listening ? stopListening() : startListening());
+
+  // ---------- 画面スリープ防止 ----------
+  let wakeLock = null;
+  async function requestWakeLock() {
+    try { if ('wakeLock' in navigator && !wakeLock) { wakeLock = await navigator.wakeLock.request('screen'); wakeLock.addEventListener('release', () => wakeLock = null); } } catch (_) {}
+  }
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && listening) requestWakeLock(); });
+
+  // ---------- 文字入力 ----------
+  const textInput = $('textInput');
+  const sendText = () => { enqueue(textInput.value); textInput.value = ''; };
+  $('sendBtn').addEventListener('click', sendText);
+  textInput.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) sendText(); });
+
+  // ---------- 設定画面 ----------
+  const settings = $('settings');
+  const engineSel = $('engine'), apiKeyIn = $('apiKey'), emailIn = $('mmEmail'), rateIn = $('rate'), rateVal = $('rateVal'), fallbackIn = $('fallback');
+  function openSettings() {
+    engineSel.value = S.engine; apiKeyIn.value = S.apiKey; emailIn.value = S.email;
+    rateIn.value = S.rate; rateVal.textContent = Number(S.rate).toFixed(1); fallbackIn.checked = S.fallback;
+    settings.classList.add('open');
+  }
+  function readSettings() {
+    S.engine = engineSel.value; S.apiKey = apiKeyIn.value.trim(); S.email = emailIn.value.trim();
+    S.rate = Number(rateIn.value); S.fallback = fallbackIn.checked; save();
+  }
+  rateIn.addEventListener('input', () => rateVal.textContent = Number(rateIn.value).toFixed(1));
+  $('settingsBtn').addEventListener('click', openSettings);
+  $('closeSettings').addEventListener('click', () => {
+    readSettings(); settings.classList.remove('open');
+    if (S.engine !== 'mymemory' && !S.apiKey) setStatus('Claude を使うには APIキーを入力してください（今は MyMemory で代替します）', true);
+    else setStatus('翻訳エンジン：' + engineSel.options[engineSel.selectedIndex].text);
+  });
+  settings.addEventListener('click', e => { if (e.target === settings) { readSettings(); settings.classList.remove('open'); } });
+  $('testBtn').addEventListener('click', async () => {
+    readSettings();
+    const btn = $('testBtn'); btn.textContent = 'テスト中…'; btn.disabled = true;
+    try {
+      const fn = S.engine === 'mymemory' ? translateMyMemory : translateClaude;
+      const out = await fn('こんにちは、よろしくお願いします。', 'ja', 'vi');
+      alert('✅ 接続OK\n' + out);
+    } catch (e) { alert('❌ 失敗：' + e.message); }
+    btn.textContent = '接続テスト'; btn.disabled = false;
+  });
+
+  // ---------- 初期化 ----------
+  applyDir(); applyFlip();
+})();
+</script>
+</body>
+</html>
