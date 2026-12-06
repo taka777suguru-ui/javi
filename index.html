@@ -454,9 +454,24 @@
   if ('speechSynthesis' in window) { loadVoices(); speechSynthesis.onvoiceschanged = loadVoices; }
   let speaking = false;
 
+  // iPhoneのSafariは、タップ操作の中で一度でも読み上げを始めないと、
+  // 後から（翻訳完了時などに）自動で読み上げられない。
+  // そこで最初のタップで無音の読み上げを流して、読み上げを使える状態にしておく
+  let ttsUnlocked = false;
+  function unlockTTS() {
+    if (ttsUnlocked || !('speechSynthesis' in window)) return;
+    const u = new SpeechSynthesisUtterance(' ');
+    u.volume = 0;
+    speechSynthesis.speak(u);
+    ttsUnlocked = true;
+  }
+  ['touchend', 'click'].forEach(ev => document.addEventListener(ev, unlockTTS, { capture: true }));
+
   function speak(text, lang) {
     if (!('speechSynthesis' in window)) { setStatus('この端末は読み上げに対応していません', true); return; }
-    speechSynthesis.cancel();
+    // Safariは cancel() の直後に speak() すると無視されることがあるので、再生中のときだけ止めて少し待つ
+    const busy = speechSynthesis.speaking || speechSynthesis.pending;
+    if (busy) speechSynthesis.cancel();
     const u = new SpeechSynthesisUtterance(text);
     u.lang = LANG[lang].rec;
     u.rate = S.rate;
@@ -465,7 +480,8 @@
     else if (lang === 'vi') setStatus('ベトナム語の音声が端末に無い可能性があります（OSの設定で追加できます）', true);
     u.onstart = () => { speaking = true; pauseForSpeech(); };
     u.onend = u.onerror = () => { speaking = false; resumeAfterSpeech(); };
-    speechSynthesis.speak(u);
+    const go = () => { speechSynthesis.resume(); speechSynthesis.speak(u); };
+    if (busy) setTimeout(go, 120); else go();
   }
 
   $('speakBtn').addEventListener('click', () => {
